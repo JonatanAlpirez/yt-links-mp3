@@ -12,7 +12,8 @@ Descargador de música a partir de un **archivo de texto con URLs** (una por lí
 - Parser tolerante: comentarios (`#`, `//`), líneas vacías, IDs solos (`dQw4w9WgXcQ`), dedupe automático.
 - Convierte cada video a MP3 con `yt-dlp` + `ffmpeg` a 320 kbps (CBR) por defecto.
 - Metadata limpia automáticamente: regex borra `Official Video`, `HD`, `(Lyric)`, etc.
-- Portada embebida en cada MP3 (ID3v2.4 cover art) — sin archivos sueltos.
+- Tags ID3 (artista, título, número de track) escritos en cada MP3 con la metadata limpia.
+- Portada embebida en cada MP3 (ID3v2.3 cover art, máxima compatibilidad) — sin archivos sueltos.
 - Modo dry-run para previsualizar sin escribir a disco.
 - Auto-reanudación: si un link falla, se escribe a `links.txt.failed` para reintentar.
 - Reintentos automáticos con backoff exponencial (1s, 5s, 15s por defecto) en errores de red. Errores permanentes (video privado, eliminado, 404, age-restricted) no se reintentan.
@@ -165,7 +166,8 @@ Reglas:
 - Líneas con `#` o `//` son comentarios, se ignoran.
 - Líneas vacías se ignoran.
 - Acepta URL completa, `youtu.be/<id>`, o solo el ID de 11 caracteres.
-- Texto después de la URL (separado por espacio o tab) se guarda como descripción opcional.
+- Texto después de la URL (separado por espacio o tab) se guarda como descripción opcional. Solo sobreescribe metadata si tiene formato `Artist - Title` o `Artist/Title` (ver abajo); cualquier otro texto es un comentario libre.
+- Comentarios en línea después de la URL (`# ...` o `// ...`) se ignoran.
 - URLs duplicadas se deduplican automáticamente (preservando la primera aparición).
 
 ### 2. Validar el archivo
@@ -225,7 +227,7 @@ max_retries: 3
 # Default 1.0 → 1s, 5s, 15s entre intentos.
 retry_backoff_base: 1.0
 
-# Portada embebida en el MP3 (ID3v2.4 cover art)
+# Portada embebida en el MP3 (ID3v2.3 cover art)
 embed_thumbnail: true
 
 # Template para el nombre del archivo.
@@ -257,7 +259,13 @@ https://youtu.be/dQw4w9WgXcQ   Rick Astley/Never Gonna Give You Up
 https://youtu.be/jNQXAC9IVRw   Artist - Custom Title
 ```
 
-Formatos de hint aceptados: `Artist/Title` o `Artist - Title`.
+Formatos de hint aceptados: `Artist - Title` (guion con espacios) o `Artist/Title`.
+
+- Se usa el **primer** ` - ` como separador, así que artistas con guion o barra funcionan: `Jay-Z - Empire State of Mind`, `AC/DC - Thunderstruck`, `a-ha - Take On Me`.
+- El `/` solo se usa como separador si no hay ` - `.
+- `Artist - ` (sin título) sobreescribe solo el artista y conserva el título del video.
+- Texto sin separador (ej. `Rick Astley clásico`) **no** pisa la metadata: es solo un comentario.
+- El artista y título resultantes se usan tanto en el nombre del archivo como en los tags ID3.
 
 ---
 
@@ -274,7 +282,7 @@ Por defecto los archivos se guardan en `~/Music/Downloads/` con el patrón `{NN}
 
 - `{NN}` es el número de track, asignado incrementalmente según el orden en `links.txt`.
 - Los títulos se limpian automáticamente: se borra `Official Video`, `HD`, `(Lyric)`, etc.
-- La portada del video se embebe en cada MP3 (ID3v2.4 cover art).
+- Cada MP3 lleva tags ID3 (artista, título, track) y la portada embebida (ID3v2.3); no quedan imágenes sueltas.
 - Si un archivo con el mismo nombre ya existe, se omite (skip). Usar `--force` para re-descargar.
 
 ---
@@ -309,9 +317,9 @@ pytest                              # corre todos los tests
 pytest tests/test_linklist.py -v    # solo el parser de links
 ```
 
-Estado actual: **144/144 tests pasando**. Desde v0.1: **+19 tests** = 17 nuevos en `test_cli.py` (info command polish: `info <URL>` muestra estado "ya descargado", `_format_duration` maneja horas con formato `H:MM:SS`, `info <archivo>` concurrente con `ThreadPoolExecutor`) + 2 nuevos en `test_downloader.py` (preservación de orden original en `links.txt.failed`).
+Estado actual: **171/171 tests pasando**. Incluye un test de integración real offline (`test_postprocessing.py`: yt-dlp + ffmpeg sobre un archivo local `file://`) que verifica que el MP3 final tenga tags ID3 y portada embebida, sin archivos sueltos. Se saltea si `ffmpeg`/`ffprobe` no están instalados.
 
-Distribución: `test_linklist.py` 17, `test_metadata.py` 36, `test_paths.py` 18, `test_config.py` 5, `test_downloader.py` 20, `test_cli.py` 32, `test_cache.py` 16.
+Distribución: `test_linklist.py` 23, `test_metadata.py` 50, `test_paths.py` 18, `test_config.py` 5, `test_downloader.py` 20, `test_cli.py` 32, `test_cache.py` 16, `test_postprocessing.py` 7.
 
 ## 🔧 Makefile
 

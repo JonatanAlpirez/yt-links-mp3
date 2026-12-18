@@ -28,6 +28,22 @@ class TestParseLinkLine:
         assert vid == "dQw4w9WgXcQ"
         assert desc == "Rick Astley clásico"
 
+    @pytest.mark.parametrize(
+        ("line", "expected_desc"),
+        [
+            ("dQw4w9WgXcQ   # ID solo también funciona", None),
+            ("dQw4w9WgXcQ   // comentario", None),
+            ("dQw4w9WgXcQ   #", None),
+            ("dQw4w9WgXcQ   Artist - Title   # mi favorita", "Artist - Title"),
+            ("dQw4w9WgXcQ   Song #1", "Song #1"),
+            ("dQw4w9WgXcQ   Artist - Title#tag", "Artist - Title#tag"),
+        ],
+    )
+    def test_inline_comment_stripped(self, line: str, expected_desc: str | None) -> None:
+        vid, desc = parse_link_line(line)
+        assert vid == "dQw4w9WgXcQ"
+        assert desc == expected_desc
+
     def test_invalid_token(self) -> None:
         vid, desc = parse_link_line("not a link")
         assert vid is None

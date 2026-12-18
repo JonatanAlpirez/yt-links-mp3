@@ -27,6 +27,9 @@ _FULL_URL_RE = re.compile(
 # Cualquier URL http(s):// — para sitios no-YouTube (SoundCloud, Bandcamp, Vimeo, etc.)
 _GENERIC_URL_RE = re.compile(r"^https?://\S+$")
 
+# Comentario en línea después del link: "<url>   # comentario" o "<url>  // comentario"
+_INLINE_COMMENT_RE = re.compile(r"(?:^|\s)(?:#|//)(?:\s.*)?$")
+
 
 @dataclass(frozen=True)
 class LinkEntry:
@@ -98,8 +101,18 @@ def parse_link_line(line: str) -> tuple[str | None, str | None]:
     if not video_id:
         return None, None
 
-    description = parts[1].strip() if len(parts) > 1 else None
+    description = _strip_inline_comment(parts[1]) if len(parts) > 1 else None
     return video_id, description
+
+
+def _strip_inline_comment(text: str) -> str | None:
+    """Quita un comentario en línea (`# ...` o `// ...`) de la descripción.
+
+    El marcador debe estar al inicio o precedido por espacio, y seguido de espacio
+    o fin de línea, para no romper títulos como "Song #1" o "AC//DC".
+    """
+    cleaned = _INLINE_COMMENT_RE.sub("", text).strip()
+    return cleaned or None
 
 
 def parse_link_file(path: str | Path) -> ParseResult:

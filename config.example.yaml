@@ -20,7 +20,8 @@ max_retries: 3
 # Default 1.0 → 1s, 5s, 15s entre intentos.
 retry_backoff_base: 1.0
 
-# Portada embebida en el MP3 (ID3v2.4 cover art)
+# Portada embebida en el MP3 (ID3v2.3 cover art). Los tags ID3
+# (artista/título/track) se escriben siempre.
 embed_thumbnail: true
 
 # Template para el nombre del archivo. Placeholders:

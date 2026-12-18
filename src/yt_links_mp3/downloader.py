@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -9,6 +10,7 @@ from pathlib import Path
 
 from loguru import logger
 from yt_dlp import YoutubeDL
+from yt_dlp.postprocessor import PostProcessor
 from yt_dlp.utils import (
     DownloadError,
     UnavailableVideoError,
@@ -37,6 +39,11 @@ _PERMANENT_ERROR_MESSAGES: tuple[str, ...] = (
     "this video is no longer available",
     "http error 404",
     "404 not found",
+)
+
+# Extensiones de audio válidas como "archivo final" (excluye thumbnails, .part, etc.)
+_AUDIO_EXTS: frozenset[str] = frozenset(
+    {"mp3", "m4a", "aac", "opus", "ogg", "flac", "wav", "alac", "vorbis"}
 )
 
 
@@ -69,28 +76,60 @@ def _is_transient_error(exc: Exception) -> bool:
     return True
 
 
+class _OverrideMetadataPP(PostProcessor):
+    """Inyecta la metadata limpia (artista/título/track) en el info dict.
+
+    Corre en la etapa `before_dl` (después de la normalización de campos que hace
+    yt-dlp), así `FFmpegMetadata` escribe nuestros valores en los tags ID3 en vez
+    de los crudos del video (canal, título con "Official Video", etc.).
+    """
+
+    def __init__(self, metadata: TrackMetadata) -> None:
+        super().__init__()
+        self._metadata = metadata
+
+    def run(self, info: dict) -> tuple[list[str], dict]:
+        info["artist"] = self._metadata.artist
+        info["artists"] = [self._metadata.artist]
+        info["track"] = self._metadata.title
+        info["track_number"] = self._metadata.track_number
+        return [], info
+
+
+def _postprocessors(config: Config) -> list[dict]:
+    """Cadena de postprocessors: extraer audio → tags ID3 → portada embebida.
+
+    El orden importa: FFmpegMetadata debe correr después de la conversión de
+    contenedor, y EmbedThumbnail al final (borra el thumbnail suelto al terminar).
+    """
+    pps: list[dict] = [
+        {
+            "key": "FFmpegExtractAudio",
+            "preferredcodec": config.audio_format,
+            "preferredquality": str(config.audio_quality),
+        },
+        {"key": "FFmpegMetadata", "add_metadata": True},
+    ]
+    if config.embed_thumbnail:
+        # already_have_thumbnail=False → yt-dlp borra la imagen después de embeberla
+        pps.append({"key": "EmbedThumbnail", "already_have_thumbnail": False})
+    return pps
+
+
 def _ydl_opts(config: Config, output_template: str) -> dict:
     """Opciones comunes para yt-dlp."""
     return {
         "format": "bestaudio/best",
-        "postprocessors": [
-            {
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": config.audio_format,
-                "preferredquality": str(config.audio_quality),
-            }
-        ],
+        "noplaylist": True,
+        "postprocessors": _postprocessors(config),
         "outtmpl": str(config.output_dir / output_template),
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
         "writeinfojson": False,
+        # El thumbnail se baja solo para embeberlo; EmbedThumbnail lo borra después.
+        # yt-dlp escribe los tags en ID3v2.3 (máxima compatibilidad con players).
         "writethumbnail": config.embed_thumbnail,
-        "postprocessor_args": {
-            "ffmpeg_o": ["-id3v2_version", "4"],
-        }
-        if config.embed_thumbnail
-        else {},
     }
 
 
@@ -143,14 +182,20 @@ def _try_download(entry: LinkEntry, config: Config, track_number: int) -> Downlo
     opts["format"] = "bestaudio/best"
 
     with YoutubeDL(opts) as ydl:
+        ydl.add_post_processor(_OverrideMetadataPP(metadata), when="before_dl")
         logger.debug(f"Descargando {entry.url} → {target_path.name}")
         ydl.download([entry.url])
 
     # Verificar archivo final
     if not target_path.exists():
-        # yt-dlp pudo haber escrito a un nombre ligeramente diferente
+        # yt-dlp pudo haber escrito a un nombre ligeramente diferente.
+        # Buscamos solo archivos de audio (no el thumbnail ni temporales).
         stem = target_path.stem
-        candidates = list(config.output_dir.glob(f"{stem}.*"))
+        candidates = [
+            p
+            for p in config.output_dir.glob(f"{glob.escape(stem)}.*")
+            if p.suffix.lower().lstrip(".") in _AUDIO_EXTS
+        ]
         if candidates:
             target_path = candidates[0]
         else:

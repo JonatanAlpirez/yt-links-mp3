@@ -263,6 +263,9 @@ def test_no_skip_with_force(tmp_path: Path) -> None:
         def extract_info(self, url, download=True):
             return info
 
+        def add_post_processor(self, pp, when="post_process"):
+            pass
+
         def download(self, urls):
             pass
 

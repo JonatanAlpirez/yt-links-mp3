@@ -28,6 +28,10 @@ DEFAULT_CLEANUP_PATTERNS: list[str] = [
     r"\blyrics?\b",
 ]
 
+# Separador "Artist - Title" en hints: guion con espacio antes y espacio (o fin) después.
+# No matchea guiones internos como "Jay-Z" o "a-ha".
+_HINT_DASH_RE = re.compile(r"\s+-(?:\s+|$)")
+
 
 @dataclass
 class TrackMetadata:
@@ -60,21 +64,43 @@ def cleanup_title(title: str, patterns: list[str] | None = None) -> str:
     return cleaned
 
 
+def parse_hint(hint: str | None) -> tuple[str | None, str | None]:
+    """Parsea un hint de `links.txt` y devuelve (artista, título).
+
+    Solo los formatos explícitos sobreescriben metadata:
+      - "Artist - Title"  → separador " - " (con espacios). Se usa la PRIMERA
+        ocurrencia, así "Jay-Z - Empire" o "AC/DC - Thunderstruck" funcionan.
+      - "Artist/Title"    → separador "/" (solo si no hay " - ").
+    Cualquier otro texto (ej. "Rick Astley clásico") es un comentario libre y
+    NO pisa la metadata: devuelve (None, None).
+
+    Si una de las partes queda vacía, se devuelve None para esa parte
+    (ej. "Artist - " → ("Artist", None)).
+    """
+    if not hint:
+        return None, None
+    hint = hint.strip()
+    dash_parts = _HINT_DASH_RE.split(hint, maxsplit=1)
+    if len(dash_parts) == 2:
+        artist, title = dash_parts
+    elif "/" in hint:
+        artist, title = hint.split("/", 1)
+    else:
+        return None, None
+    return (artist.strip() or None), (title.strip() or None)
+
+
 def extract_artist(info: dict, hint: str | None = None) -> str:
     """Extrae el artista de la info de yt-dlp. Aplica hint si está presente.
 
-    Formatos de hint aceptados:
-      - "Artist - Title" (separador guion)
+    Formatos de hint que sobreescriben (ver `parse_hint`):
+      - "Artist - Title" (separador " - ")
       - "Artist/Title" (separador slash)
-      - "Artist" solo (override completo)
+    Un hint sin separador se considera comentario y se ignora.
     """
-    if hint and ("/" in hint or " - " in hint):
-        # hint formato "Artist - Title" o "Artist/Title"
-        artist = re.split(r"\s*[\-/]\s*", hint, maxsplit=1)[0].strip()
-        if artist:
-            return artist
-    if hint:
-        return hint.strip()
+    hint_artist, _ = parse_hint(hint)
+    if hint_artist:
+        return hint_artist
 
     # yt-dlp suele poner el canal en uploader o channel
     artist = info.get("artist") or info.get("uploader") or info.get("channel")
@@ -92,19 +118,8 @@ def extract_title(
     cleanup_patterns: list[str] | None = None,
 ) -> str:
     """Extrae el título limpio. Aplica hint si está presente, sino limpia con regex."""
-    raw_title: str
-    if hint and ("/" in hint or " - " in hint):
-        parts = re.split(r"\s*[\-/]\s*", hint, maxsplit=1)
-        if len(parts) == 2 and parts[1].strip():
-            raw_title = parts[1].strip()
-        else:
-            raw_title = info.get("title") or info.get("fulltitle") or ""
-    elif hint:
-        # Hint que no matchea el formato Artist/Title: tratar como override completo
-        raw_title = hint
-    else:
-        raw_title = info.get("title") or info.get("fulltitle") or ""
-
+    _, hint_title = parse_hint(hint)
+    raw_title = hint_title or info.get("title") or info.get("fulltitle") or ""
     return cleanup_title(raw_title, patterns=cleanup_patterns)
 
 

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import pytest
+
 from yt_links_mp3.metadata import (
     build_metadata,
     cleanup_title,
     extract_artist,
     extract_cover_url,
     extract_title,
+    parse_hint,
 )
 
 # ------------------- cleanup_title -------------------
@@ -117,10 +120,49 @@ def test_extract_artist_falls_back_to_unknown() -> None:
     assert extract_artist(info) == "Unknown Artist"
 
 
-def test_extract_artist_hint_only_no_slash_uses_whole_hint() -> None:
+def test_extract_artist_hint_without_separator_is_ignored() -> None:
     info = {"uploader": "Channel"}
-    # Hint sin separador: tratar como override completo
-    assert extract_artist(info, hint="Custom Artist") == "Custom Artist"
+    # Hint sin separador: es un comentario libre, NO pisa la metadata
+    assert extract_artist(info, hint="Custom Artist") == "Channel"
+
+
+def test_extract_title_hint_without_separator_is_ignored() -> None:
+    info = {"title": "Real Title"}
+    assert extract_title(info, hint="Rick Astley clásico") == "Real Title"
+
+
+@pytest.mark.parametrize(
+    ("hint", "expected"),
+    [
+        ("Jay-Z - Empire State of Mind", ("Jay-Z", "Empire State of Mind")),
+        ("AC/DC - Thunderstruck", ("AC/DC", "Thunderstruck")),
+        ("a-ha - Take On Me", ("a-ha", "Take On Me")),
+        ("Rick Astley/Never Gonna Give You Up", ("Rick Astley", "Never Gonna Give You Up")),
+        ("Artist - Song - Live Version", ("Artist", "Song - Live Version")),
+        ("Artist - ", ("Artist", None)),
+        ("Artist -", ("Artist", None)),
+        ("Gangnam Style", (None, None)),
+        ("Blink-182", (None, None)),
+        (None, (None, None)),
+        ("", (None, None)),
+    ],
+)
+def test_parse_hint(hint: str | None, expected: tuple[str | None, str | None]) -> None:
+    assert parse_hint(hint) == expected
+
+
+def test_build_metadata_hint_with_hyphenated_artist() -> None:
+    info = {"title": "X", "uploader": "U"}
+    md = build_metadata(info, 1, "id", hint="Jay-Z - Empire State of Mind")
+    assert md.artist == "Jay-Z"
+    assert md.title == "Empire State of Mind"
+
+
+def test_build_metadata_artist_only_hint_keeps_info_title() -> None:
+    info = {"title": "Song (Official Video)", "uploader": "U"}
+    md = build_metadata(info, 1, "id", hint="Custom Artist - ")
+    assert md.artist == "Custom Artist"
+    assert md.title == "Song"
 
 
 # ------------------- extract_title -------------------
